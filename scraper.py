@@ -12,31 +12,30 @@ from telethon import TelegramClient, errors
 from telethon.tl.functions.channels import InviteToChannelRequest
 
 # ══════════════════════════════════════════════════════════════
-# ⚙️ الإعدادات - من متغيرات البيئة
+# ⚙️ الإعدادات
 # ══════════════════════════════════════════════════════════════
-API_ID = int(os.environ.get('API_ID', 0))
-API_HASH = os.environ.get('API_HASH', '')
-PHONE = os.environ.get('PHONE', '')
+API_ID = int(os.environ['API_ID'])
+API_HASH = os.environ['API_HASH']
+PHONE = os.environ['PHONE']
 
 TARGET_GROUP = 'lli4lh'
 SOURCE_GROUPS = ['Binance0970']
 
 MAX_MEMBERS_TO_ADD = 5000
-MAX_ADDS_PER_HOUR = 200
-BATCH_SIZE = 50
-MAX_FAILURES_BEFORE_PAUSE = 10
+MAX_ADDS_PER_HOUR = 50
+BATCH_SIZE = 10
+MAX_FAILURES_BEFORE_PAUSE = 5
 
-MIN_DELAY = 3
-MAX_DELAY = 8
-DELAY_BETWEEN_BATCHES = 60
-PAUSE_DURATION = 300
+MIN_DELAY = 20
+MAX_DELAY = 40
+DELAY_BETWEEN_BATCHES = 180
+PAUSE_DURATION = 900
 
 FILTER_DELETED_ACCOUNTS = False
 FILTER_BOTS = False
 FILTER_NEW_ACCOUNTS = False
-MIN_ACCOUNT_AGE_DAYS = 7
 
-SESSION_FILE = 'my_session'
+SESSION_FILE = 'mysession'
 LOG_FILE = 'scraper.log'
 PROGRESS_FILE = 'progress.json'
 EXPORT_FILE = 'exported_members.txt'
@@ -244,8 +243,8 @@ async def invite_members_to_group(client, members, target_id):
                 await asyncio.sleep(e.seconds + 5)
                 consecutive_failures += 1
             except errors.PeerFloodError:
-                logger.warning("🚫 PeerFlood! انتظار 300 ثانية...")
-                await asyncio.sleep(300)
+                logger.warning("🚫 PeerFlood! انتظار 600 ثانية...")
+                await asyncio.sleep(600)
                 consecutive_failures += 1
             except errors.InviteHashExpiredError:
                 stats.total_failed += 1
@@ -291,13 +290,9 @@ async def keep_alive():
         await asyncio.sleep(300)
 
 # ══════════════════════════════════════════════════════════════
-# 🚀 الدالة الرئيسية
+# 🚀 تشغيل السكربت
 # ══════════════════════════════════════════════════════════════
-async def main():
-    print("🤖 سكربت سحب أعضاء تيليجرام")
-    print(f"📋 السحب من: {SOURCE_GROUPS}")
-    print(f"🎯 الإضافة إلى: {TARGET_GROUP}")
-
+async def run_scraper():
     load_progress()
     stats.start_time = datetime.now()
     stats.reset_hour_counter()
@@ -307,13 +302,10 @@ async def main():
 
     if not await client.is_user_authorized():
         logger.error("❌ الجلسة غير صالحة!")
-        logger.error("📁 تأكد من رفع ملف my_session.session على GitHub")
         return
 
     me = await client.get_me()
     logger.info(f"👤 تسجيل الدخول كـ: {me.first_name}")
-
-    asyncio.create_task(keep_alive())
 
     try:
         target = await client.get_entity(TARGET_GROUP)
@@ -346,6 +338,30 @@ async def main():
     finally:
         save_progress()
         await client.disconnect()
+
+# ══════════════════════════════════════════════════════════════
+# 🔄 الحلقة الرئيسية
+# ══════════════════════════════════════════════════════════════
+async def main():
+    print("🤖 سكربت سحب أعضاء تيليجرام")
+    print(f"📋 السحب من: {SOURCE_GROUPS}")
+    print(f"🎯 الإضافة إلى: {TARGET_GROUP}")
+    print(f"📊 الحد الأقصى: {MAX_MEMBERS_TO_ADD} عضو")
+
+    asyncio.create_task(keep_alive())
+
+    while True:
+        if stats.total_added >= MAX_MEMBERS_TO_ADD:
+            logger.info("🎯 وصلنا الحد الأقصى! توقف السكربت")
+            break
+        try:
+            await run_scraper()
+        except Exception as e:
+            logger.error(f"❌ خطأ: {e}")
+        if stats.total_added >= MAX_MEMBERS_TO_ADD:
+            break
+        logger.info("😴 انتظار 30 دقيقة قبل إعادة المحاولة...")
+        await asyncio.sleep(1800)
 
 if __name__ == "__main__":
     try:
