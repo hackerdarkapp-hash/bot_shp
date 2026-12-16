@@ -19,7 +19,7 @@ API_HASH = os.environ['API_HASH']
 PHONE = os.environ['PHONE']
 
 TARGET_GROUP = 'lli4lh'
-SOURCE_GROUPS = ['Binance0970']
+SOURCE_GROUPS = ['BinanceArabic']
 
 MAX_MEMBERS_TO_ADD = 5000
 MAX_ADDS_PER_HOUR = 50
