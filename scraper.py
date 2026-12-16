@@ -34,6 +34,17 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ══════════════════════════════════════════════════════════════
+# 🌐 المتغيرات العامة
+# ══════════════════════════════════════════════════════════════
+client = None
+bot_client = None
+is_running = False
+added = 0
+skipped = 0
+failed = 0
+processed_users = set()
+
+# ══════════════════════════════════════════════════════════════
 # ⚙️ الإعدادات الافتراضية
 # ══════════════════════════════════════════════════════════════
 default_config = {
@@ -46,13 +57,6 @@ default_config = {
 }
 
 config = default_config.copy()
-added = 0
-skipped = 0
-failed = 0
-processed_users = set()
-is_running = False
-client = None
-bot_client = None
 
 # ══════════════════════════════════════════════════════════════
 # 💾 حفظ وتحميل الإعدادات
@@ -63,7 +67,7 @@ def save_config():
         json.dump(config, f, ensure_ascii=False, indent=2)
 
 def load_config():
-    global config, added, skipped, failed, processed_users, is_running
+    global config, added, skipped, failed, processed_users
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
@@ -74,8 +78,9 @@ def load_config():
             failed = config.get('failed', 0)
             processed_users = set(config.get('processed_users', []))
             is_running = config.get('is_running', False)
-        except:
-            pass
+            logger.info(f"📂 تم تحميل الإعدادات - {added} عضو")
+        except Exception as e:
+            logger.warning(f"⚠️ ملف الإعدادات تالف: {e}")
 
 def save_stats():
     config['added'] = added
@@ -198,23 +203,26 @@ async def run_scraper():
         target = await client.get_entity(target_id)
         logger.info(f"🎯 الهدف: {target.title}")
     except Exception as e:
-        logger.error(f"❌ خطأ: {e}")
+        logger.error(f"❌ خطأ في المجموعة الهدف: {e}")
         is_running = False
         return
 
     for source_id in source_groups:
-        if added >= max_members or not is_running:
+        if added >= max_members:
             break
 
         try:
             source = await client.get_entity(source_id)
             logger.info(f"📥 السحب من: {source.title}")
         except Exception as e:
-            logger.error(f"❌ خطأ: {e}")
+            logger.error(f"❌ خطأ في المجموعة المصدر: {e}")
             continue
 
         async for member in client.iter_participants(source):
-            if added >= max_members or not is_running:
+            if added >= max_members:
+                break
+            if not is_running:
+                logger.info("⏸️ تم الإيقاف")
                 break
             if member.id in processed_users:
                 continue
@@ -288,16 +296,20 @@ async def cmd_help(event):
 
 @events.register(events.NewMessage(pattern=r'/add_source\s+(.+)'))
 async def cmd_add_source(event):
+    global config
     if event.sender_id != ADMIN_ID:
         return
     source = event.pattern_match.group(1).strip()
     if source not in config['source_groups']:
         config['source_groups'].append(source)
         save_config()
-    await event.reply(f"✅ تمت إضافة: {source}", buttons=main_menu())
+        await event.reply(f"✅ تمت إضافة: {source}", buttons=main_menu())
+    else:
+        await event.reply(f"⚠️ موجودة بالفعل", buttons=main_menu())
 
 @events.register(events.NewMessage(pattern=r'/set_target\s+(.+)'))
 async def cmd_set_target(event):
+    global config
     if event.sender_id != ADMIN_ID:
         return
     config['target_group'] = event.pattern_match.group(1).strip()
@@ -306,6 +318,7 @@ async def cmd_set_target(event):
 
 @events.register(events.NewMessage(pattern=r'/set_max\s+(\d+)'))
 async def cmd_set_max(event):
+    global config
     if event.sender_id != ADMIN_ID:
         return
     config['max_members'] = int(event.pattern_match.group(1))
@@ -330,9 +343,9 @@ async def cmd_start_bot(event):
 
 @events.register(events.NewMessage(pattern='/stop_bot'))
 async def cmd_stop_bot(event):
+    global is_running
     if event.sender_id != ADMIN_ID:
         return
-    global is_running
     is_running = False
     config['is_running'] = False
     save_stats()
@@ -343,6 +356,8 @@ async def cmd_stop_bot(event):
 # ══════════════════════════════════════════════════════════════
 @events.register(events.CallbackQuery)
 async def handle_button(event):
+    global added, skipped, failed, is_running, config
+
     if event.sender_id != ADMIN_ID:
         return
 
@@ -365,7 +380,6 @@ async def handle_button(event):
             asyncio.create_task(run_scraper())
 
     elif data == 'stop_bot':
-        global is_running
         is_running = False
         config['is_running'] = False
         save_stats()
@@ -411,7 +425,6 @@ async def handle_button(event):
         await event.answer("📝 أرسل: /set_max رقم", alert=True)
 
     elif data == 'reset':
-        global added, skipped, failed
         added = 0
         skipped = 0
         failed = 0
@@ -442,6 +455,7 @@ async def main():
 
     if not await client.is_user_authorized():
         logger.error("❌ الجلسة غير صالحة!")
+        logger.error("📁 تأكد من رفع telegram_session.session")
         return
 
     me = await client.get_me()
