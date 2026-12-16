@@ -1,6 +1,5 @@
 """
 🤖 سكربت سحب أعضاء من مجموعات تيليجرام العامة
-يسحب الأعضاء من المجموعة العامة ويضيفهم لمجموعتك
 """
 
 import asyncio
@@ -13,14 +12,14 @@ from telethon import TelegramClient, errors
 from telethon.tl.functions.channels import InviteToChannelRequest
 
 # ══════════════════════════════════════════════════════════════
-# ⚙️ الإعدادات
+# ⚙️ الإعدادات - من متغيرات البيئة
 # ══════════════════════════════════════════════════════════════
 API_ID = int(os.environ.get('API_ID', 0))
 API_HASH = os.environ.get('API_HASH', '')
 PHONE = os.environ.get('PHONE', '')
 
-TARGET_GROUP = 'lli4lh'
-SOURCE_GROUPS = ['BinanceWebAppBot']
+TARGET_GROUP = 'UBUU6'
+SOURCE_GROUPS = ['alalmjhb']
 
 MAX_MEMBERS_TO_ADD = 1000
 MAX_ADDS_PER_HOUR = 200
@@ -37,7 +36,7 @@ FILTER_BOTS = False
 FILTER_NEW_ACCOUNTS = False
 MIN_ACCOUNT_AGE_DAYS = 7
 
-SESSION_FILE = 'telegram_session'
+SESSION_FILE = 'my_session'
 LOG_FILE = 'scraper.log'
 PROGRESS_FILE = 'progress.json'
 EXPORT_FILE = 'exported_members.txt'
@@ -304,7 +303,12 @@ async def main():
     stats.reset_hour_counter()
 
     client = TelegramClient(SESSION_FILE, API_ID, API_HASH)
-    await client.start(phone=PHONE)
+    await client.connect()
+
+    if not await client.is_user_authorized():
+        logger.error("❌ الجلسة غير صالحة!")
+        logger.error("📁 تأكد من رفع ملف my_session.session على GitHub")
+        return
 
     me = await client.get_me()
     logger.info(f"👤 تسجيل الدخول كـ: {me.first_name}")
