@@ -34,37 +34,31 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ══════════════════════════════════════════════════════════════
-# 📊 المتغيرات العامة
+# ⚙️ الإعدادات الافتراضية
 # ══════════════════════════════════════════════════════════════
-config = {
+default_config = {
     'target_group': '',
     'source_groups': [],
     'max_members': 5000,
     'min_delay': 5,
     'max_delay': 15,
     'is_running': False,
-    'added': 0,
-    'skipped': 0,
-    'failed': 0,
-    'processed_users': [],
 }
 
+config = default_config.copy()
 added = 0
 skipped = 0
 failed = 0
-is_running = False
 processed_users = set()
+is_running = False
 client = None
+bot_client = None
 
 # ══════════════════════════════════════════════════════════════
 # 💾 حفظ وتحميل الإعدادات
 # ══════════════════════════════════════════════════════════════
 def save_config():
     config['is_running'] = is_running
-    config['added'] = added
-    config['skipped'] = skipped
-    config['failed'] = failed
-    config['processed_users'] = list(processed_users)
     with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
         json.dump(config, f, ensure_ascii=False, indent=2)
 
@@ -78,18 +72,23 @@ def load_config():
             added = config.get('added', 0)
             skipped = config.get('skipped', 0)
             failed = config.get('failed', 0)
-            is_running = False
             processed_users = set(config.get('processed_users', []))
-            logger.info(f"📂 تم تحميل الإعدادات")
-        except Exception as e:
-            logger.warning(f"⚠️ ملف الإعدادات تالف: {e}")
-    else:
-        logger.info("📂 لا يوجد إعدادات سابقة")
+            is_running = config.get('is_running', False)
+        except:
+            pass
+
+def save_stats():
+    config['added'] = added
+    config['skipped'] = skipped
+    config['failed'] = failed
+    config['processed_users'] = list(processed_users)
+    save_config()
 
 # ══════════════════════════════════════════════════════════════
 # 🔘 أزرار لوحة التحكم
 # ══════════════════════════════════════════════════════════════
 def main_menu():
+    status = "🟢 يعمل" if is_running else "🔴 متوقف"
     return [
         [
             Button.inline("📊 الإحصائيات", b"stats"),
@@ -100,7 +99,7 @@ def main_menu():
             Button.inline("⏸️ إيقاف", b"stop_bot"),
         ],
         [
-            Button.inline("🔄 السرعة", b"speed"),
+            Button.inline("🔄 تغيير السرعة", b"speed"),
             Button.inline("📋 المجموعات", b"groups"),
         ],
         [
@@ -176,6 +175,7 @@ async def run_scraper():
     global added, skipped, failed, is_running
 
     is_running = True
+    config['is_running'] = True
     save_config()
 
     target_id = config.get('target_group', '')
@@ -198,26 +198,23 @@ async def run_scraper():
         target = await client.get_entity(target_id)
         logger.info(f"🎯 الهدف: {target.title}")
     except Exception as e:
-        logger.error(f"❌ خطأ في المجموعة الهدف: {e}")
+        logger.error(f"❌ خطأ: {e}")
         is_running = False
         return
 
     for source_id in source_groups:
-        if added >= max_members:
+        if added >= max_members or not is_running:
             break
 
         try:
             source = await client.get_entity(source_id)
             logger.info(f"📥 السحب من: {source.title}")
         except Exception as e:
-            logger.error(f"❌ خطأ في المصدر: {e}")
+            logger.error(f"❌ خطأ: {e}")
             continue
 
         async for member in client.iter_participants(source):
-            if not is_running:
-                logger.info("⏸️ تم الإيقاف")
-                break
-            if added >= max_members:
+            if added >= max_members or not is_running:
                 break
             if member.id in processed_users:
                 continue
@@ -232,7 +229,7 @@ async def run_scraper():
 
                 if added % 10 == 0:
                     logger.info(f"✅ {added}/{max_members}")
-                    save_config()
+                    save_stats()
 
             except errors.UserAlreadyParticipantError:
                 skipped += 1
@@ -254,14 +251,15 @@ async def run_scraper():
 
             await asyncio.sleep(random.uniform(min_delay, max_delay))
 
-        save_config()
+        save_stats()
 
     is_running = False
-    save_config()
+    config['is_running'] = False
+    save_stats()
     logger.info(f"🎉 اكتمل! تمت إضافة {added} عضو")
 
 # ══════════════════════════════════════════════════════════════
-# 🤖 أوامر البوت
+# 🤖 أوامر البوت النصية
 # ══════════════════════════════════════════════════════════════
 @events.register(events.NewMessage(pattern='/start'))
 async def cmd_start(event):
@@ -336,7 +334,8 @@ async def cmd_stop_bot(event):
         return
     global is_running
     is_running = False
-    save_config()
+    config['is_running'] = False
+    save_stats()
     await event.reply("⏸️ تم الإيقاف", buttons=main_menu())
 
 # ══════════════════════════════════════════════════════════════
@@ -344,8 +343,6 @@ async def cmd_stop_bot(event):
 # ══════════════════════════════════════════════════════════════
 @events.register(events.CallbackQuery)
 async def handle_button(event):
-    global added, skipped, failed, is_running
-
     if event.sender_id != ADMIN_ID:
         return
 
@@ -368,8 +365,10 @@ async def handle_button(event):
             asyncio.create_task(run_scraper())
 
     elif data == 'stop_bot':
+        global is_running
         is_running = False
-        save_config()
+        config['is_running'] = False
+        save_stats()
         await event.answer("⏸️ تم الإيقاف", alert=True)
 
     elif data == 'speed':
@@ -412,11 +411,13 @@ async def handle_button(event):
         await event.answer("📝 أرسل: /set_max رقم", alert=True)
 
     elif data == 'reset':
+        global added, skipped, failed
         added = 0
         skipped = 0
         failed = 0
         processed_users.clear()
         is_running = False
+        config['is_running'] = False
         save_config()
         await event.answer("🗑️ تم إعادة التعيين", alert=True)
 
@@ -431,34 +432,44 @@ async def handle_button(event):
 # 🚀 التشغيل
 # ══════════════════════════════════════════════════════════════
 async def main():
-    global client
+    global client, bot_client
 
     load_config()
 
-    # ✅ إنشاء عميل البوت
-    client = TelegramClient('bot_session', API_ID, API_HASH)
-    await client.start(bot_token=BOT_TOKEN)
+    # ✅ عميل الحساب العادي (للسحب)
+    client = TelegramClient(SESSION_FILE, API_ID, API_HASH)
+    await client.connect()
 
-    # ✅ تسجيل الأوامر
-    client.add_event_handler(cmd_start)
-    client.add_event_handler(cmd_help)
-    client.add_event_handler(cmd_add_source)
-    client.add_event_handler(cmd_set_target)
-    client.add_event_handler(cmd_set_max)
-    client.add_event_handler(cmd_stats)
-    client.add_event_handler(cmd_start_bot)
-    client.add_event_handler(cmd_stop_bot)
-    client.add_event_handler(handle_button)
+    if not await client.is_user_authorized():
+        logger.error("❌ الجلسة غير صالحة!")
+        return
 
     me = await client.get_me()
-    logger.info(f"🤖 البوت يعمل!")
-    logger.info(f"📱 أرسل /start لنفسك")
+    logger.info(f"👤 الحساب: {me.first_name}")
 
-    await client.run_until_disconnected()
+    # ✅ عميل البوت (لوحة التحكم)
+    bot_client = TelegramClient('bot_session', API_ID, API_HASH)
+    await bot_client.start(bot_token=BOT_TOKEN)
+
+    bot_client.add_event_handler(cmd_start)
+    bot_client.add_event_handler(cmd_help)
+    bot_client.add_event_handler(cmd_add_source)
+    bot_client.add_event_handler(cmd_set_target)
+    bot_client.add_event_handler(cmd_set_max)
+    bot_client.add_event_handler(cmd_stats)
+    bot_client.add_event_handler(cmd_start_bot)
+    bot_client.add_event_handler(cmd_stop_bot)
+    bot_client.add_event_handler(handle_button)
+
+    bot_me = await bot_client.get_me()
+    logger.info(f"🤖 البوت: @{bot_me.username}")
+    logger.info("✅ البوت يعمل! أرسل /start لنفسك")
+
+    await bot_client.run_until_disconnected()
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
         print("\n⛔ تم الإيقاف")
-        save_config()
+        save_stats()
