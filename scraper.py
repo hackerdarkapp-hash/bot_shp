@@ -18,8 +18,8 @@ API_ID = int(os.environ.get('API_ID', 0))
 API_HASH = os.environ.get('API_HASH', '')
 PHONE = os.environ.get('PHONE', '')
 
-TARGET_GROUP = 'UBUU6'
-SOURCE_GROUPS = ['alalmjhb']
+TARGET_GROUP = 'lli4lh'
+SOURCE_GROUPS = ['Binance0970']
 
 MAX_MEMBERS_TO_ADD = 1000
 MAX_ADDS_PER_HOUR = 200
