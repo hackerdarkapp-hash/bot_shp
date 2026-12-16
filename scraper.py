@@ -1,5 +1,6 @@
 """
-🤖 سكربت سحب أعضاء من مجموعات تيليجرام العامة
+🤖 لوحة تحكم تيليجرام الشاملة
+أزرار تفاعلية + سحب أعضاء
 """
 
 import asyncio
@@ -8,208 +9,454 @@ import os
 import random
 import logging
 from datetime import datetime
-from telethon import TelegramClient, errors
+from telethon import TelegramClient, events, Button, errors
 from telethon.tl.functions.channels import InviteToChannelRequest
 
 # ══════════════════════════════════════════════════════════════
-# ⚙️ الإعدادات
+# ⚙️ الإعدادات الأساسية فقط
 # ══════════════════════════════════════════════════════════════
 API_ID = int(os.environ['API_ID'])
 API_HASH = os.environ['API_HASH']
 PHONE = os.environ['PHONE']
+BOT_TOKEN = os.environ['BOT_TOKEN']
+ADMIN_ID = int(os.environ['ADMIN_ID'])
 
-TARGET_GROUP = 'lli4lh'
-SOURCE_GROUP = 'BinanceArabic'
-
-MAX_MEMBERS_TO_ADD = 5000
+CONFIG_FILE = 'bot_config.json'
 SESSION_FILE = 'telegram_session'
-
-MIN_DELAY = 5
-MAX_DELAY = 15
-
-LOG_FILE = 'scraper.log'
-PROGRESS_FILE = 'progress.json'
-EXPORT_FILE = 'exported_members.txt'
 
 # ══════════════════════════════════════════════════════════════
 # 📝 نظام التسجيل
 # ══════════════════════════════════════════════════════════════
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(message)s',
-    handlers=[
-        logging.FileHandler(LOG_FILE, encoding='utf-8'),
-        logging.StreamHandler()
-    ]
+    format='%(asctime)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
 
+# ══════════════════════════════════════════════════════════════
+# ⚙️ الإعدادات الافتراضية
+# ══════════════════════════════════════════════════════════════
+default_config = {
+    'target_group': '',
+    'source_groups': [],
+    'max_members': 5000,
+    'min_delay': 5,
+    'max_delay': 15,
+    'is_running': False,
+}
+
+config = default_config.copy()
 added = 0
 skipped = 0
 failed = 0
 processed_users = set()
 
 # ══════════════════════════════════════════════════════════════
-# 💾 حفظ التقدم
+# 💾 حفظ وتحميل الإعدادات
 # ══════════════════════════════════════════════════════════════
-def save_progress():
-    progress_data = {
-        'last_update': datetime.now().isoformat(),
-        'added': added,
-        'skipped': skipped,
-        'failed': failed,
-        'processed_users': list(processed_users),
-    }
-    with open(PROGRESS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(progress_data, f, ensure_ascii=False, indent=2)
+def save_config():
+    config['is_running'] = is_running
+    with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
+        json.dump(config, f, ensure_ascii=False, indent=2)
 
-def load_progress():
-    global added, skipped, failed, processed_users
-    if os.path.exists(PROGRESS_FILE):
+def load_config():
+    global config, added, skipped, failed, processed_users
+    if os.path.exists(CONFIG_FILE):
         try:
-            with open(PROGRESS_FILE, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-            added = data.get('added', 0)
-            skipped = data.get('skipped', 0)
-            failed = data.get('failed', 0)
-            processed_users = set(data.get('processed_users', []))
-            logger.info(f"📂 تم تحميل التقدم - {added} عضو")
+            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+                saved = json.load(f)
+            config.update(saved)
+            added = config.get('added', 0)
+            skipped = config.get('skipped', 0)
+            failed = config.get('failed', 0)
+            processed_users = set(config.get('processed_users', []))
         except:
             pass
 
-# ══════════════════════════════════════════════════════════════
-# 📤 تصدير الأعضاء
-# ══════════════════════════════════════════════════════════════
-def export_member(member):
-    try:
-        with open(EXPORT_FILE, 'a', encoding='utf-8') as f:
-            uname = getattr(member, 'username', '') or ''
-            fname = getattr(member, 'first_name', '') or ''
-            f.write(f"{member.id}|{uname}|{fname}\n")
-    except:
-        pass
+def save_stats():
+    config['added'] = added
+    config['skipped'] = skipped
+    config['failed'] = failed
+    config['processed_users'] = list(processed_users)
+    save_config()
 
 # ══════════════════════════════════════════════════════════════
-# 💓 إبقاء السكربت حياً
+# 🔘 أزرار لوحة التحكم
 # ══════════════════════════════════════════════════════════════
-async def keep_alive():
-    while True:
-        logger.info(f"💓 يعمل... | ✅ {added}/{MAX_MEMBERS_TO_ADD}")
-        await asyncio.sleep(300)
+def main_menu():
+    status = "🟢 يعمل" if config.get('is_running') else "🔴 متوقف"
+    return [
+        [
+            Button.inline("📊 الإحصائيات", b"stats"),
+            Button.inline("⚙️ الإعدادات", b"settings"),
+        ],
+        [
+            Button.inline("▶️ تشغيل", b"start_bot"),
+            Button.inline("⏸️ إيقاف", b"stop_bot"),
+        ],
+        [
+            Button.inline("🔄 تغيير السرعة", b"speed"),
+            Button.inline("📋 المجموعات", b"groups"),
+        ],
+        [
+            Button.inline("🔢 تغيير الحد", b"set_limit"),
+            Button.inline("🗑️ إعادة تعيين", b"reset"),
+        ],
+    ]
+
+def settings_menu():
+    return [
+        [
+            Button.inline("🎯 المجموعة الهدف", b"set_target"),
+            Button.inline("➕ إضافة مصدر", b"add_source_btn"),
+        ],
+        [
+            Button.inline("🔢 الحد الأقصى", b"set_max"),
+            Button.inline("⏱️ التأخير", b"set_delay"),
+        ],
+        [
+            Button.inline("🔙 رجوع", b"back"),
+        ],
+    ]
+
+def groups_menu():
+    buttons = []
+    for g in config.get('source_groups', []):
+        buttons.append([Button.inline(f"❌ حذف {g}", f"del_source_{g}".encode())])
+    buttons.append([Button.inline("➕ إضافة مصدر", b"add_source_btn")])
+    buttons.append([Button.inline("🔙 رجوع", b"back")])
+    return buttons
+
+def speed_menu():
+    return [
+        [
+            Button.inline("🐢 بطيء (15-30 ثانية)", b"speed_slow"),
+        ],
+        [
+            Button.inline("⚡ عادي (5-15 ثانية)", b"speed_normal"),
+        ],
+        [
+            Button.inline("🚀 سريع (2-5 ثوانٍ)", b"speed_fast"),
+        ],
+        [
+            Button.inline("🔙 رجوع", b"back"),
+        ],
+    ]
 
 # ══════════════════════════════════════════════════════════════
-# 🚀 الدالة الرئيسية
+# 📊 تقرير الإحصائيات
 # ══════════════════════════════════════════════════════════════
-async def run_scraper():
-    global added, skipped, failed
-
-    client = TelegramClient(SESSION_FILE, API_ID, API_HASH)
-    await client.connect()
-
-    if not await client.is_user_authorized():
-        logger.error("❌ الجلسة غير صالحة!")
-        return
-
-    me = await client.get_me()
-    logger.info(f"👤 الحساب: {me.first_name}")
-
-    source = await client.get_entity(SOURCE_GROUP)
-    target = await client.get_entity(TARGET_GROUP)
-
-    logger.info(f"📥 السحب من: {source.title}")
-    logger.info(f"🎯 الإضافة إلى: {target.title}")
-    logger.info(f"📊 الحد الأقصى: {MAX_MEMBERS_TO_ADD}")
-
-    start_time = datetime.now()
-
-    async for member in client.iter_participants(source):
-        if added >= MAX_MEMBERS_TO_ADD:
-            break
-
-        if member.id in processed_users:
-            continue
-
-        try:
-            await client(InviteToChannelRequest(
-                channel=target,
-                users=[member]
-            ))
-            added += 1
-            processed_users.add(member.id)
-            export_member(member)
-
-            if added % 10 == 0:
-                elapsed = (datetime.now() - start_time).total_seconds()
-                speed = added / (elapsed / 60) if elapsed > 0 else 0
-                logger.info(
-                    f"✅ {added}/{MAX_MEMBERS_TO_ADD} | "
-                    f"السرعة: {speed:.1f} عضو/دقيقة"
-                )
-                save_progress()
-
-        except errors.UserAlreadyParticipantError:
-            skipped += 1
-            processed_users.add(member.id)
-        except errors.RightForbiddenError:
-            skipped += 1
-            processed_users.add(member.id)
-        except errors.UserIdInvalidError:
-            skipped += 1
-            processed_users.add(member.id)
-        except errors.FloodWaitError as e:
-            logger.warning(f"⏳ انتظار {e.seconds} ثانية...")
-            await asyncio.sleep(e.seconds)
-        except errors.PeerFloodError:
-            logger.warning("🚫 PeerFlood! انتظار 300 ثانية...")
-            await asyncio.sleep(300)
-        except Exception as e:
-            failed += 1
-
-        await asyncio.sleep(random.uniform(MIN_DELAY, MAX_DELAY))
-
-    elapsed = datetime.now() - start_time
-    logger.info(f"""
-╔══════════════════════════════════════════════╗
-║              📊 التقرير النهائي              ║
-╠══════════════════════════════════════════════╣
+def get_stats_text():
+    status = "🟢 يعمل" if config.get('is_running') else "🔴 متوقف"
+    sources = '\n'.join([f"  • {g}" for g in config.get('source_groups', [])]) or "  • غير محدد"
+    return f"""
+╔══════════════════════════════════════════╗
+║        📊 إحصائيات السكربت              ║
+╠══════════════════════════════════════════╣
+║  الحالة: {status}
 ║  ✅ تمت الإضافة: {added}
 ║  ⏭️  تم تجاهل: {skipped}
 ║  ❌ فشل: {failed}
-║  ⏱️  الوقت: {str(elapsed).split('.')[0]}
-╚══════════════════════════════════════════════╝
-""")
-    save_progress()
-    await client.disconnect()
+║  🎯 الهدف: {config.get('target_group', 'غير محدد')}
+║  📊 الحد الأقصى: {config.get('max_members', 5000)}
+║  📥 المصادر:
+{sources}
+╚══════════════════════════════════════════╝
+"""
 
 # ══════════════════════════════════════════════════════════════
-# 🔄 الحلقة الرئيسية
+# 🚀 محرك السحب
 # ══════════════════════════════════════════════════════════════
-async def main():
-    print("🤖 سكربت سحب أعضاء تيليجرام")
-    print(f"📥 السحب من: {SOURCE_GROUP}")
-    print(f"🎯 الإضافة إلى: {TARGET_GROUP}")
-    print(f"📊 الحد الأقصى: {MAX_MEMBERS_TO_ADD} عضو")
+is_running = False
 
-    load_progress()
+async def run_scraper(client):
+    global added, skipped, failed, is_running
 
-    asyncio.create_task(keep_alive())
+    is_running = True
+    config['is_running'] = True
+    save_config()
 
-    while True:
-        if added >= MAX_MEMBERS_TO_ADD:
-            logger.info("🎯 وصلنا الحد الأقصى! توقف السكربت")
+    target_id = config.get('target_group', '')
+    source_groups = config.get('source_groups', [])
+    max_members = config.get('max_members', 5000)
+    min_delay = config.get('min_delay', 5)
+    max_delay = config.get('max_delay', 15)
+
+    if not target_id:
+        logger.error("❌ لم تحدد المجموعة الهدف!")
+        return
+
+    if not source_groups:
+        logger.error("❌ لم تحدد مصادر السحب!")
+        return
+
+    try:
+        target = await client.get_entity(target_id)
+        logger.info(f"🎯 الهدف: {target.title}")
+    except Exception as e:
+        logger.error(f"❌ خطأ: {e}")
+        return
+
+    for source_id in source_groups:
+        if added >= max_members:
             break
+
         try:
-            await run_scraper()
+            source = await client.get_entity(source_id)
+            logger.info(f"📥 السحب من: {source.title}")
         except Exception as e:
             logger.error(f"❌ خطأ: {e}")
-        if added >= MAX_MEMBERS_TO_ADD:
-            break
-        logger.info("😴 انتظار 30 دقيقة...")
-        await asyncio.sleep(1800)
+            continue
+
+        async for member in client.iter_participants(source):
+            if added >= max_members:
+                break
+            if member.id in processed_users:
+                continue
+
+            try:
+                await client(InviteToChannelRequest(
+                    channel=target,
+                    users=[member]
+                ))
+                added += 1
+                processed_users.add(member.id)
+
+                if added % 10 == 0:
+                    logger.info(f"✅ {added}/{max_members}")
+                    save_stats()
+
+            except errors.UserAlreadyParticipantError:
+                skipped += 1
+                processed_users.add(member.id)
+            except errors.RightForbiddenError:
+                skipped += 1
+                processed_users.add(member.id)
+            except errors.UserIdInvalidError:
+                skipped += 1
+                processed_users.add(member.id)
+            except errors.FloodWaitError as e:
+                logger.warning(f"⏳ انتظار {e.seconds} ثانية...")
+                await asyncio.sleep(e.seconds)
+            except errors.PeerFloodError:
+                logger.warning("🚫 PeerFlood! انتظار 300 ثانية...")
+                await asyncio.sleep(300)
+            except Exception as e:
+                failed += 1
+
+            await asyncio.sleep(random.uniform(min_delay, max_delay))
+
+        save_stats()
+
+    is_running = False
+    config['is_running'] = False
+    save_stats()
+    logger.info(f"🎉 اكتمل! تمت إضافة {added} عضو")
+
+# ══════════════════════════════════════════════════════════════
+# 🤖 أوامر البوت النصية
+# ══════════════════════════════════════════════════════════════
+@events.register(events.NewMessage(pattern='/start'))
+async def cmd_start(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    await event.reply(
+        "🎛️ لوحة التحكم\n\nاختر من الأزرار:",
+        buttons=main_menu()
+    )
+
+@events.register(events.NewMessage(pattern='/help'))
+async def cmd_help(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    await event.reply(
+        """📋 الأوامر:
+/start - لوحة التحكم
+/stats - الإحصائيات
+/add_source اسم - إضافة مصدر
+/set_target اسم - المجموعة الهدف
+/set_max رقم - الحد الأقصى
+/start_bot - تشغيل
+/stop_bot - إيقاف""",
+        buttons=main_menu()
+    )
+
+@events.register(events.NewMessage(pattern=r'/add_source\s+(.+)'))
+async def cmd_add_source(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    source = event.pattern_match.group(1).strip()
+    if source not in config['source_groups']:
+        config['source_groups'].append(source)
+        save_config()
+    await event.reply(f"✅ تمت إضافة: {source}", buttons=main_menu())
+
+@events.register(events.NewMessage(pattern=r'/set_target\s+(.+)'))
+async def cmd_set_target(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    config['target_group'] = event.pattern_match.group(1).strip()
+    save_config()
+    await event.reply(f"✅ الهدف: {config['target_group']}", buttons=main_menu())
+
+@events.register(events.NewMessage(pattern=r'/set_max\s+(\d+)'))
+async def cmd_set_max(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    config['max_members'] = int(event.pattern_match.group(1))
+    save_config()
+    await event.reply(f"✅ الحد: {config['max_members']}", buttons=main_menu())
+
+@events.register(events.NewMessage(pattern='/stats'))
+async def cmd_stats(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    await event.reply(get_stats_text(), buttons=main_menu())
+
+@events.register(events.NewMessage(pattern='/start_bot'))
+async def cmd_start_bot(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    if config.get('is_running'):
+        await event.reply("⚠️ يعمل بالفعل!", buttons=main_menu())
+        return
+    await event.reply("🚀 بدأ السحب...", buttons=main_menu())
+    asyncio.create_task(run_scraper(client))
+
+@events.register(events.NewMessage(pattern='/stop_bot'))
+async def cmd_stop_bot(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    global is_running
+    is_running = False
+    config['is_running'] = False
+    save_stats()
+    await event.reply("⏸️ تم الإيقاف", buttons=main_menu())
+
+# ══════════════════════════════════════════════════════════════
+# 🔘 معالج الأزرار
+# ══════════════════════════════════════════════════════════════
+@events.register(events.CallbackQuery)
+async def handle_button(event):
+    if event.sender_id != ADMIN_ID:
+        return
+
+    data = event.data.decode('utf-8')
+
+    if data == 'back':
+        await event.edit("🎛️ لوحة التحكم:", buttons=main_menu())
+
+    elif data == 'stats':
+        await event.edit(get_stats_text(), buttons=main_menu())
+
+    elif data == 'settings':
+        await event.edit("⚙️ الإعدادات:", buttons=settings_menu())
+
+    elif data == 'start_bot':
+        if config.get('is_running'):
+            await event.answer("⚠️ يعمل بالفعل!", alert=True)
+        else:
+            await event.answer("🚀 بدأ السحب!", alert=True)
+            asyncio.create_task(run_scraper(client))
+
+    elif data == 'stop_bot':
+        global is_running
+        is_running = False
+        config['is_running'] = False
+        save_stats()
+        await event.answer("⏸️ تم الإيقاف", alert=True)
+
+    elif data == 'speed':
+        await event.edit("🔄 اختر السرعة:", buttons=speed_menu())
+
+    elif data == 'speed_slow':
+        config['min_delay'] = 15
+        config['max_delay'] = 30
+        save_config()
+        await event.answer("🐢 بطيء (15-30 ثانية)", alert=True)
+
+    elif data == 'speed_normal':
+        config['min_delay'] = 5
+        config['max_delay'] = 15
+        save_config()
+        await event.answer("⚡ عادي (5-15 ثانية)", alert=True)
+
+    elif data == 'speed_fast':
+        config['min_delay'] = 2
+        config['max_delay'] = 5
+        save_config()
+        await event.answer("🚀 سريع (2-5 ثوانٍ)", alert=True)
+
+    elif data == 'groups':
+        await event.edit("📋 المجموعات:", buttons=groups_menu())
+
+    elif data == 'add_source_btn':
+        await event.answer("📝 أرسل: /add_source اسم_المجموعة", alert=True)
+
+    elif data == 'set_target':
+        await event.answer("📝 أرسل: /set_target اسم_المجموعة", alert=True)
+
+    elif data == 'set_max':
+        await event.answer("📝 أرسل: /set_max رقم", alert=True)
+
+    elif data == 'set_delay':
+        await event.edit("⏱️ اختر السرعة:", buttons=speed_menu())
+
+    elif data == 'set_limit':
+        await event.answer("📝 أرسل: /set_max رقم", alert=True)
+
+    elif data == 'reset':
+        global added, skipped, failed
+        added = 0
+        skipped = 0
+        failed = 0
+        processed_users.clear()
+        config['is_running'] = False
+        save_config()
+        await event.answer("🗑️ تم إعادة التعيين", alert=True)
+
+    elif data.startswith('del_source_'):
+        source = data.replace('del_source_', '')
+        if source in config['source_groups']:
+            config['source_groups'].remove(source)
+            save_config()
+        await event.edit("📋 المجموعات:", buttons=groups_menu())
+
+# ══════════════════════════════════════════════════════════════
+# 🚀 التشغيل
+# ══════════════════════════════════════════════════════════════
+async def main():
+    global client
+
+    load_config()
+
+    client = TelegramClient(SESSION_FILE, API_ID, API_HASH)
+
+    await client.start(
+        phone=PHONE,
+        bot_token=BOT_TOKEN
+    )
+
+    client.add_event_handler(cmd_start)
+    client.add_event_handler(cmd_help)
+    client.add_event_handler(cmd_add_source)
+    client.add_event_handler(cmd_set_target)
+    client.add_event_handler(cmd_set_max)
+    client.add_event_handler(cmd_stats)
+    client.add_event_handler(cmd_start_bot)
+    client.add_event_handler(cmd_stop_bot)
+    client.add_event_handler(handle_button)
+
+    me = await client.get_me()
+    logger.info(f"👤 الحساب: {me.first_name}")
+    logger.info("🤖 البوت يعمل!")
+    logger.info(f"📱 أرسل /start لنفسك")
+
+    await client.run_until_disconnected()
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
         print("\n⛔ تم الإيقاف")
-        save_progress()
+        save_stats()
