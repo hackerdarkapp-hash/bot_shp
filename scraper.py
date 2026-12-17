@@ -308,7 +308,7 @@ async def scraper_engine():
                 for m in batch:
                     processed_ids.add(m.id)
 
-        except FloodWaitError as e:
+        except errors.FloodWaitError as e:
             log.warning(f"⏳ iter FloodWait: {e.seconds}s")
             await asyncio.sleep(e.seconds + 5)
         except Exception as e:
