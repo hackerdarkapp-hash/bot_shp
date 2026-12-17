@@ -435,9 +435,9 @@ async def h_go(e):
 
 @events.register(events.NewMessage(pattern='/stop'))
 async def h_stop(e):
+    global running
     if e.sender_id != ADMIN_ID:
         return
-    global running
     running = False
     if shutdown_event:
         shutdown_event.set()
@@ -480,9 +480,9 @@ async def h_max(e):
 
 @events.register(events.NewMessage(pattern='/reset'))
 async def h_reset(e):
+    global running
     if e.sender_id != ADMIN_ID:
         return
-    global running
     running = False
     reset_stats()
     await e.reply("🗑 تم التصفير", buttons=kb_main())
@@ -493,6 +493,7 @@ async def h_reset(e):
 # ══════════════════════════════════════════════════════════════
 @events.register(events.CallbackQuery)
 async def h_btn(e):
+    global running
     if e.sender_id != ADMIN_ID:
         await e.answer("⛔", alert=True)
         return
@@ -522,7 +523,6 @@ async def h_btn(e):
                 await e.answer("🚀", alert=True)
 
         elif d == 'stop':
-            global running
             running = False
             if shutdown_event:
                 shutdown_event.set()
@@ -548,7 +548,7 @@ async def h_btn(e):
         elif d == 'src':
             await e.edit("📋 **المصادر**", buttons=kb_sources())
 
-        elif d.startswith('d'):
+        elif d.startswith('d') and d[1:].isdigit():
             try:
                 idx = int(d[1:])
                 if 0 <= idx < len(cfg['sources']):
@@ -569,7 +569,6 @@ async def h_btn(e):
             await e.answer("📝 أرسل: /max رقم", alert=True)
 
         elif d == 'rst':
-            global running
             running = False
             reset_stats()
             await e.answer("🗑 تصفير", alert=True)
@@ -648,9 +647,9 @@ async def main():
     loop = asyncio.get_event_loop()
 
     def _signal():
+        global running
         log.info("⛔ Shutting down...")
         shutdown_event.set()
-        global running
         running = False
         save()
 
